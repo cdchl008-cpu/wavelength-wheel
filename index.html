@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<title>Wavelength Wheel</title>
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#050914">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-192.png">
+
+<style>
+:root{
+  --bg:#050914; --face:#EEE6DA; --hub:#D53A3C; --needle:#C83236;
+  --stroke:#263244; --panel:#0e141b; --text:#e7edf6;
+  --c2:#E3B14A; --c3:#D95A4A; --c4:#5F7F95;
+}
+body{
+  margin:0;background:#0b0f14;min-height:100vh;
+  display:grid;place-items:center;
+  font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+}
+.wrap{width:min(720px,96vw);display:flex;flex-direction:column;gap:14px}
+.stage{
+  background:var(--bg);border-radius:18px;overflow:hidden;
+  border:1px solid var(--stroke);
+}
+svg{width:100%;display:block;user-select:none;touch-action:none}
+.face{fill:var(--face);transition:opacity .25s ease}
+.hub{fill:var(--hub)}
+.needle{stroke:var(--needle);stroke-width:6;stroke-linecap:round}
+.cursor{fill:var(--hub);stroke:rgba(0,0,0,.35);stroke-width:1;cursor:grab}
+.cursor:active{cursor:grabbing}
+.band{opacity:.95}
+.bandText{
+  font-size:18px;
+  font-weight:800;
+  fill:rgba(0,0,0,.75);
+  paint-order: stroke;
+  stroke: rgba(255,255,255,.25);
+  stroke-width: 2px;
+}
+#bands{opacity:0;transform:translateY(6px);transition:.25s ease}
+#bands.show{opacity:1;transform:none}
+.score{text-align:center;color:var(--text);font-size:56px;min-height:60px}
+.controls{display:flex;gap:12px}
+button{
+  flex:1;padding:14px;border-radius:16px;
+  background:var(--panel);color:var(--text);
+  border:1px solid var(--stroke);font-size:18px;
+}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+
+<div class="stage">
+<svg id="dial" viewBox="0 0 420 280">
+  <path class="face" id="face"
+    d="M60 205 A150 150 0 0 1 360 205 L360 205 L60 205 Z"/>
+  <g id="bands"></g>
+  <line id="needle" class="needle" x1="210" y1="205" x2="60" y2="205"/>
+  <circle class="hub" cx="210" cy="205" r="62"/>
+  <circle id="cursor" class="cursor" r="6" cx="60" cy="205"/>
+</svg>
+</div>
+
+<div id="score" class="score">—</div>
+
+<div class="controls">
+  <button onclick="NEW_RANGE()">New range</button>
+  <button onclick="REVEAL()">Reveal range</button>
+  <button onclick="HIDE()">Hide range</button>
+</div>
+
+</div>
+
+<script>
+/* PWA service worker */
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js");
+}
+
+/* constants */
+const cx=210, cy=205, R=150;
+const MIN=0, MAX=100;
+
+/* scoring tuning */
+const half4=3.5, half3=10.5, half2=17.5;
+const FACE_OPACITY=.70;
+
+/* band geometry */
+const R_INNER = R - 70;     // thickness of wedges
+const LABEL_R = R - 22;     // label radius (near rim)
+
+/* state */
+let guess=0;
+let target=Math.floor(Math.random()*101);
+let revealed=false, dragging=false;
+
+/* elements */
+const svg = document.getElementById("dial");
+const face = document.getElementById("face");
+const bands = document.getElementById("bands");
+const needle = document.getElementById("needle");
+const cursor = document.getElementById("cursor");
+const score = document.getElementById("score");
+
+/* logic: hidden -> draggable, revealed -> locked */
+function CAN_DRAG(){ return !revealed; }
+
+/* buttons */
+function NEW_RANGE(){
+  target=Math.floor(Math.random()*101);
+  revealed=false;
+  render();
+}
+function REVEAL(){
+  revealed=true;
+  dragging=false;
+  render();
+}
+function HIDE(){
+  revealed=false;
+  render();
+}
+
+/* drag */
+svg.onmousedown=e=>{ if(CAN_DRAG()){ dragging=true; move(e); } };
+svg.onmousemove=e=>{ if(dragging) move(e); };
+document.onmouseup=()=>{ dragging=false; };
+
+svg.ontouchstart=e=>{ if(CAN_DRAG()){ dragging=true; move(e.touches[0]); } };
+svg.ontouchmove=e=>{ if(dragging){ move(e.touches[0]); e.preventDefault(); } };
+svg.ontouchend=()=>{ dragging=false; };
+
+function move(e){
+  const r=svg.getBoundingClientRect();
+  const x=(e.clientX-r.left)*420/r.width;
+  const y=(e.clientY-r.top)*280/r.height;
+  if(y>cy) return; // top half only
+
+  let ang=Math.atan2(cy-y, x-cx)*180/Math.PI; // 0..180
+  ang=Math.max(0,Math.min(180,ang));
+
+  guess=Math.round((180-ang)*100/180);
+  render();
+}
+
+/* helpers */
+function valueToAngle(v){ return 180 - (v - MIN) * 180 / (MAX - MIN); }
+function polarTop(x,y,r,deg){
+  const rad=deg*Math.PI/180;
+  return { x:x + r*Math.cos(rad), y:y - r*Math.sin(rad) };
+}
+function cssVar(name){
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/* render */
+function render(){
+  face.style.opacity = revealed ? String(FACE_OPACITY) : "1";
+
+  // needle + cursor
+  const ang = valueToAngle(guess);
+  const rim = polarTop(cx,cy,R,ang);
+  cursor.setAttribute("cx", rim.x);
+  cursor.setAttribute("cy", rim.y);
+
+  const inner = polarTop(cx,cy,22,ang);
+  const tip   = polarTop(cx,cy,R-10,ang);
+  needle.setAttribute("x1", inner.x);
+  needle.setAttribute("y1", inner.y);
+  needle.setAttribute("x2", tip.x);
+  needle.setAttribute("y2", tip.y);
+
+  // bands
+  bands.innerHTML = "";
+  if(!revealed){
+    bands.classList.remove("show");
+    score.textContent="—";
+    return;
+  }
+
+  drawBand(target-half2, target-half3, "--c2", "2");
+  drawBand(target-half3, target-half4, "--c3", "3");
+  drawBand(target-half4, target+half4, "--c4", "4");
+  drawBand(target+half4, target+half3, "--c3", "3");
+  drawBand(target+half3, target+half2, "--c2", "2");
+
+  requestAnimationFrame(()=>bands.classList.add("show"));
+
+  const err=Math.abs(guess-target);
+  score.textContent = err<=half4?4 : err<=half3?3 : err<=half2?2 : 0;
+}
+
+/* draw wedge + centered number */
+function drawBand(aVal,bVal,colorVar,label){
+  let a=Math.max(MIN,aVal), b=Math.min(MAX,bVal);
+  if(b<=a) return;
+
+  // convert values to angles on top semicircle
+  const aAng = valueToAngle(a);
+  const bAng = valueToAngle(b);
+
+  // ensure start >= end
+  const start = Math.max(aAng,bAng);
+  const end   = Math.min(aAng,bAng);
+
+  // points for outer arc
+  const s  = polarTop(cx,cy,R,start);
+  const e  = polarTop(cx,cy,R,end);
+  const si = polarTop(cx,cy,R_INNER,end);
+  const ei = polarTop(cx,cy,R_INNER,start);
+
+  // path (top wedge)
+  const p=document.createElementNS("http://www.w3.org/2000/svg","path");
+  p.setAttribute("class","band");
+  p.setAttribute("fill", cssVar(colorVar));
+  p.setAttribute("d", [
+    `M ${s.x} ${s.y}`,
+    `A ${R} ${R} 0 0 1 ${e.x} ${e.y}`,
+    `L ${si.x} ${si.y}`,
+    `A ${R_INNER} ${R_INNER} 0 0 0 ${ei.x} ${ei.y}`,
+    "Z"
+  ].join(" "));
+  bands.appendChild(p);
+
+  // centered label
+  const mid = (start + end) / 2;
+  const tp = polarTop(cx,cy, LABEL_R, mid);
+  const t=document.createElementNS("http://www.w3.org/2000/svg","text");
+  t.setAttribute("class","bandText");
+  t.setAttribute("x", tp.x);
+  t.setAttribute("y", tp.y);
+  t.setAttribute("text-anchor","middle");
+  t.setAttribute("dominant-baseline","middle");
+  t.textContent = label;
+  bands.appendChild(t);
+}
+
+render();
+</script>
+</body>
+</html>
